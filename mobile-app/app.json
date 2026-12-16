@@ -1,0 +1,70 @@
+{
+  "expo": {
+    "name": "GTST+",
+    "slug": "gtst-plus",
+    "scheme": "gtstplus",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./src/assets/logos/logo-gtst.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0f172a"
+    },
+    "ios": {
+      "bundleIdentifier": "in.gtstplus.exam",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "GTST+ uses your camera for pre-exam verification and live invigilation during the examination.",
+        "NSMicrophoneUsageDescription": "GTST+ uses your microphone for pre-exam audio checks and optional invigilator two-way audio calls.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "in.gtstplus.exam",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow GTST+ to use your camera for exam identity checks and live invigilation.",
+          "microphonePermission": "Allow GTST+ to use your microphone when required by the exam."
+        }
+      ],
+      "expo-secure-store",
+      "expo-video",
+      [
+        "@livekit/react-native-expo-plugin",
+        {
+          "android": {
+            "audioType": "communication",
+            "enableScreenShareService": true
+          },
+          "ios": {
+            "enableMultitaskingCameraAccess": false,
+            "addPodSources": true
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "00000000-0000-0000-0000-000000000000"
+      }
+    }
+  }
+}

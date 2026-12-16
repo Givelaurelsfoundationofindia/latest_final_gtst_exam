@@ -1,0 +1,52 @@
+{
+  "_comment": "Provision per-shard IAM roles in Account 1 (381183037687) so Accounts 2..4 poll ONLY their own SQS FIFO queue & DLQ over AWS HTTPS endpoints.",
+  "TrustPolicyTemplateForShardN": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "AWS": "arn:aws:iam::<REMOTE_SHARD_AWS_ACCOUNT_ID>:root"
+        },
+        "Action": "sts:AssumeRole",
+        "Condition": {
+          "StringEquals": {
+            "sts:ExternalId": "<SHARED_EXTERNAL_ID_FOR_SHARD_N>"
+          }
+        }
+      }
+    ]
+  },
+  "PermissionsPolicyTemplateForShardN": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadOnlyOwnShardSqsQueue",
+        "Effect": "Allow",
+        "Action": [
+          "sqs:ReceiveMessage",
+          "sqs:DeleteMessage",
+          "sqs:ChangeMessageVisibility",
+          "sqs:GetQueueAttributes",
+          "sqs:GetQueueUrl"
+        ],
+        "Resource": [
+          "arn:aws:sqs:ap-southeast-2:381183037687:gtst-<SHARD_LOWER>-sync.fifo",
+          "arn:aws:sqs:ap-southeast-2:381183037687:gtst-<SHARD_LOWER>-dlq.fifo"
+        ]
+      },
+      {
+        "Sid": "UpdateJournalSyncStatusOnly",
+        "Effect": "Allow",
+        "Action": [
+          "dynamodb:UpdateItem",
+          "dynamodb:GetItem",
+          "dynamodb:Query"
+        ],
+        "Resource": [
+          "arn:aws:dynamodb:ap-southeast-2:381183037687:table/GTST_Answer_Journal"
+        ]
+      }
+    ]
+  }
+}

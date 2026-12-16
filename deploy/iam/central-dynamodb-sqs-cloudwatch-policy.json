@@ -1,0 +1,91 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StudentAllocationRegistryDynamoDB",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:Query"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:ap-southeast-2:381183037687:table/GTST_Student_Allocation",
+        "arn:aws:dynamodb:ap-southeast-2:381183037687:table/GTST_Student_Allocation/index/*"
+      ]
+    },
+    {
+      "Sid": "DurableAnswerJournalDynamoDB",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:Query"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:ap-southeast-2:381183037687:table/GTST_Answer_Journal",
+        "arn:aws:dynamodb:ap-southeast-2:381183037687:table/GTST_Answer_Journal/index/*"
+      ]
+    },
+    {
+      "Sid": "PerShardAnswerSyncQueuesAndDLQs",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:SendMessage",
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes",
+        "sqs:StartMessageMoveTask"
+      ],
+      "Resource": [
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard1-sync.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard1-dlq.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard2-sync.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard2-dlq.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard3-sync.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard3-dlq.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard4-sync.fifo",
+        "arn:aws:sqs:ap-southeast-2:381183037687:gtst-shard4-dlq.fifo"
+      ]
+    },
+    {
+      "Sid": "SecretsManagerReadCoordinatorAndShard1",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:GetSecretValue"
+      ],
+      "Resource": [
+        "arn:aws:secretsmanager:ap-southeast-2:381183037687:secret:gtst/central/*",
+        "arn:aws:secretsmanager:ap-southeast-2:381183037687:secret:gtst/shard1/*"
+      ]
+    },
+    {
+      "Sid": "CloudWatchMetricsAndLogs",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:PutMetricData"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "cloudwatch:namespace": "GTST/MultiShardExam"
+        }
+      }
+    },
+    {
+      "Sid": "CloudWatchLogStreams",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:ap-southeast-2:381183037687:log-group:/gtst/*"
+    }
+  ]
+}

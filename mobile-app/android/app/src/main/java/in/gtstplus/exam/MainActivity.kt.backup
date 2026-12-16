@@ -1,0 +1,124 @@
+package `in`.gtstplus.exam
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+
+import com.facebook.react.ReactActivity
+import com.facebook.react.ReactActivityDelegate
+import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
+import com.facebook.react.defaults.DefaultReactActivityDelegate
+
+import expo.modules.ReactActivityDelegateWrapper
+
+class MainActivity : ReactActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    // Set the theme to AppTheme BEFORE onCreate to support
+    // coloring the background, status bar, and navigation bar.
+    // This is required for expo-splash-screen.
+    setTheme(R.style.AppTheme)
+
+    // ── PROCTORING: Screen sharing requires FLAG_SECURE not to be set on the window ──
+    // Setting FLAG_SECURE causes Android MediaProjection (WebRTC screen sharing) to composite
+    // the window as a solid black rectangle in the admin invigilation portal.
+    // Proctoring security is enforced via full-screen locking, focus loss listeners, and live streaming.
+    // window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+
+    // ── SECURITY: Disable split-screen / multi-window ──
+    // Prevents the student from running another app side-by-side.
+    // Also prevents picture-in-picture overlays that could obscure proctoring.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED)
+    }
+
+    super.onCreate(null)
+
+    // ── SECURITY: Block incoming calls audio from mixing in ──
+    // REQUEST_AUDIO_FOCUS with AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE prevents
+    // phone call and VoIP ringtones (WhatsApp, Telegram) from interrupting the app audio session.
+    // This is a best-effort hint; the OS always gives priority to emergency calls.
+    // Wrapped in try/catch: audio focus is best-effort and must never crash app startup.
+    try {
+      val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val focusRequest = android.media.AudioFocusRequest.Builder(
+          android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+        )
+          .setAudioAttributes(
+            android.media.AudioAttributes.Builder()
+              .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+              .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+              .build()
+          )
+          .setOnAudioFocusChangeListener { }
+          .build()
+        am.requestAudioFocus(focusRequest)
+      } else {
+        @Suppress("DEPRECATION")
+        am.requestAudioFocus(
+          null,
+          android.media.AudioManager.STREAM_MUSIC,
+          android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+        )
+      }
+    } catch (e: Exception) {
+      android.util.Log.w("MainActivity", "Audio focus request failed", e)
+    }
+  }
+
+  override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean) {
+    super.onMultiWindowModeChanged(isInMultiWindowMode)
+    // Force exit split-screen by finishing the multi-window session
+    if (isInMultiWindowMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      moveTaskToFront()
+    }
+  }
+
+  private fun moveTaskToFront() {
+    val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+    am.appTasks?.firstOrNull()?.moveToFront()
+  }
+
+  /**
+   * Returns the name of the main component registered from JavaScript. This is used to schedule
+   * rendering of the component.
+   */
+  override fun getMainComponentName(): String = "main"
+
+  /**
+   * Returns the instance of the [ReactActivityDelegate]. We use [DefaultReactActivityDelegate]
+   * which allows you to enable New Architecture with a single boolean flags [fabricEnabled]
+   */
+  override fun createReactActivityDelegate(): ReactActivityDelegate {
+    return ReactActivityDelegateWrapper(
+          this,
+          BuildConfig.IS_NEW_ARCHITECTURE_ENABLED,
+          object : DefaultReactActivityDelegate(
+              this,
+              mainComponentName,
+              fabricEnabled
+          ){})
+  }
+
+  /**
+    * Align the back button behavior with Android S
+    * where moving root activities to background instead of finishing activities.
+    * @see <a href="https://developer.android.com/reference/android/app/Activity#onBackPressed()">onBackPressed</a>
+    */
+  override fun invokeDefaultOnBackPressed() {
+      if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R) {
+          if (!moveTaskToBack(false)) {
+              // For non-root activities, use the default implementation to finish them.
+              super.invokeDefaultOnBackPressed()
+          }
+          return
+      }
+
+      // Use the default back button implementation on Android S
+      // because it's doing more than [Activity.moveTaskToBack] in fact.
+      super.invokeDefaultOnBackPressed()
+  }
+}

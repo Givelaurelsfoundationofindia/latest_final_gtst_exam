@@ -1,0 +1,85 @@
+# Dependencies — always reinstalled with `npm ci`
+node_modules/
+
+# Build output
+dist/
+build/
+coverage/
+.vite/
+
+# Generated at dev/build time from node_modules (scripts/copy-mediapipe-assets.mjs)
+public/mediapipe/wasm/
+
+# Secrets — only the placeholder templates are committed
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.pem
+*.ppk
+*.key
+!backend/certs/global-bundle.pem
+
+# Backups
+backend-backup-*/
+
+# Logs and temporary files
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.tmp
+*.temp
+*.swp
+*~
+scratch/
+.tmp-rec-work/
+.tmp-*
+
+# Live recording staging & binary media artifacts
+.gtst-recording-staging/
+*.webm
+*.webm.enc
+
+# Android signing material and local Gradle credentials
+mobile-app/android/app/gtst-plus-upload.keystore
+mobile-app/android/app/debug.keystore
+mobile-app/android/gradle.properties
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+# Generated Android release artifacts
+*.apk
+*.aab
+*.idsig
+apk_extracted/
+
+# Generated archives and temporary deployment packages
+mobile-app.zip
+staging-backend.tar.gz
+update-admin.tar.gz
+update-backend.tar.gz
+update-student.tar.gz
+
+# Generated test bundles and audit outputs
+*.hbc
+test-bundle.js
+phase2_audit_results.json
+backend/test/staging_test_results.json
+
+# Local screenshots
+phone_screen.png
+phone_screen_small.png
+# Backup files
+*.bak
+# Backup files
+*.bak
+# Expo generated files and caches
+mobile-app/.expo/
+mobile-app/node_modules/
+mobile-app/dist/
+mobile-app/web-build/
