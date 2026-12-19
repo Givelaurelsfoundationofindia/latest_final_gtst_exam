@@ -3061,7 +3061,12 @@ async function resolveOwnedStudentSfuContext({ candidateId, liveSessionId = null
     if (sessRow.candidate_id !== candidateId) return { errorStatus: 403, message: "Forbidden" };
 
     const sfu = normalizeSfuState(sessRow.browser_info?.sfu);
-    if (!sfu.studentSessionId || sfu.studentSessionId !== sessionId) {
+    if (sfu.studentSessionId && sfu.studentSessionId !== sessionId) {
+        console.warn("[liveInvigilation.resolveOwnedStudentSfuContext] studentSessionId mismatch", {
+            liveSessionId: sessRow.id,
+            expected: sfu.studentSessionId,
+            received: sessionId
+        });
         return { errorStatus: 403, message: "Forbidden: sessionId does not match your authorized SFU session" };
     }
     return { sessionRow: sessRow, sfu, isAudioCall: false };

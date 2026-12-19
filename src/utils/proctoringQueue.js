@@ -9,10 +9,19 @@ export function createProctoringQueue({ key, storage = globalThis.sessionStorage
       const acknowledgements = new Map();
       while (events.length) {
         const event = events[0];
-        const response = await send(event);
-        if (!response?.success) throw new Error('Event was not acknowledged');
-        acknowledgements.set(event.clientEventId, response);
-        events.shift(); persist();
+        try {
+          const response = await send(event);
+          if (!response?.success) throw new Error('Event was not acknowledged');
+          acknowledgements.set(event.clientEventId, response);
+          events.shift(); persist();
+        } catch (err) {
+          const status = err?.status ?? err?.response?.status;
+          if (status === 400 || status === 403 || status === 404) {
+            events.shift(); persist();
+            continue;
+          }
+          throw err;
+        }
       }
       return acknowledgements;
     })().finally(() => { busy = null; });
