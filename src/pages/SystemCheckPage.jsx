@@ -9,6 +9,7 @@ import { useFaceDetection } from "../hooks/useFaceDetection";
 import { recordPresence, uploadSystemCheckScreenshot, submitSystemCheck } from "../services/examService";
 import { usePreventBackNavigation } from "../hooks/usePreventBackNavigation";
 import SecurityChecklistCard from "../components/common/SecurityChecklistCard";
+import CameraPermissionCheck from "../components/recording/CameraPermissionCheck";
 
 // Check-in photo: taken from the shared camera stream (the <video> that
 // LiveCameraPreview binds to camera.videoRef) only after the student
@@ -907,6 +908,13 @@ const SystemCheckPage = () => {
                 ? "When you click I Agree, a 3-second countdown starts and your check-in photo is taken from your camera."
                 : "Check-in photo capture is disabled by the exam administrator."}
             </p>
+            {examSettings.cameraRequired && (
+              <CameraPermissionCheck
+                cameraReady={camera.ready}
+                cameraError={camera.error}
+                onRetryCamera={camera.retry}
+              />
+            )}
             <button
               className="btn btn-primary btn-block"
               style={{ marginTop: "10px" }}

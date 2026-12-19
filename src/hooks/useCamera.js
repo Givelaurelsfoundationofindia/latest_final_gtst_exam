@@ -1,7 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { createCameraHealth } from '../utils/cameraHealth';
 
-const VIDEO_CONSTRAINTS = { width: { ideal: 640 }, height: { ideal: 480 } };
+const VIDEO_CONSTRAINTS = {
+  width: { ideal: 640 },
+  height: { ideal: 360 },
+  frameRate: { ideal: 12, max: 15 },
+};
 // How long to wait, after permission is granted, for the <video> (rendered
 // by LiveCameraPreview) to start producing frames before reporting failure.
 const FIRST_FRAME_TIMEOUT_MS = 10000;
@@ -57,10 +61,10 @@ export function useCamera({ enabled = true } = {}) {
 
     const requestStream = async () => {
       try {
-        return await navigator.mediaDevices.getUserMedia({ video: VIDEO_CONSTRAINTS });
+        return await navigator.mediaDevices.getUserMedia({ video: VIDEO_CONSTRAINTS, audio: false });
       } catch (err) {
         if (err?.name !== 'OverconstrainedError') throw err;
-        return navigator.mediaDevices.getUserMedia({ video: true });
+        return navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       }
     };
 

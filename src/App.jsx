@@ -51,6 +51,7 @@ import LiveCameraPreview from './components/common/LiveCameraPreview';
 import ExamSafety from './components/common/ExamSafety';
 import { MonitoringProvider } from './context/MonitoringContext';
 import { LiveInvigilationProvider } from './context/LiveInvigilationContext';
+import { CameraRecordingProvider } from './context/CameraRecordingContext';
 
 import './App.css';
 
@@ -64,6 +65,7 @@ function App() {
             <Router>
               <MonitoringProvider>
                 <LiveInvigilationProvider>
+                  <CameraRecordingProvider>
               <Routes>
                 <Route path="/" element={<Landing />} />
                 <Route path="/student-login" element={<Navigate to="/" replace />} />
@@ -90,6 +92,7 @@ function App() {
               </Routes>
               <LiveCameraPreview />
               <ExamSafety />
+                  </CameraRecordingProvider>
                 </LiveInvigilationProvider>
               </MonitoringProvider>
             </Router>

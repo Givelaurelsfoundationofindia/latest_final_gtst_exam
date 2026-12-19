@@ -213,6 +213,31 @@ const TABLE_SCHEMA = {
         jsonb: ["payload"],
         fks: {}
     },
+    exam_recordings: {
+        pk: "id",
+        jsonb: [],
+        fks: {
+            exams: { table: "exams", fkCol: "exam_id", refCol: "id" },
+            exam_candidates: { table: "exam_candidates", fkCol: "student_id", refCol: "id" },
+            exam_sessions: { table: "exam_sessions", fkCol: "attempt_id", refCol: "id" }
+        }
+    },
+    recording_segments: {
+        pk: "id",
+        jsonb: [],
+        fks: {
+            exam_recordings: { table: "exam_recordings", fkCol: "recording_session_id", refCol: "recording_session_id" },
+            exam_candidates: { table: "exam_candidates", fkCol: "student_id", refCol: "id" }
+        }
+    },
+    recording_events: {
+        pk: "id",
+        jsonb: ["event_metadata"],
+        fks: {
+            exam_recordings: { table: "exam_recordings", fkCol: "recording_session_id", refCol: "recording_session_id" },
+            exam_candidates: { table: "exam_candidates", fkCol: "student_id", refCol: "id" }
+        }
+    },
     database_writer_fence: {
         pk: "fence_key",
         jsonb: [],

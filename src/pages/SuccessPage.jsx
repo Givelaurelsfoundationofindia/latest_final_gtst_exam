@@ -7,12 +7,15 @@ import { fetchMyResult } from '../services/examService';
 import Header from '../components/common/Header';
 import Footer from '../components/common/Footer';
 import { usePreventBackNavigation } from '../hooks/usePreventBackNavigation';
+import { useCameraRecording } from '../context/CameraRecordingContext';
 
 const REDIRECT_URL = 'https://www.givelaurelsfoundation.com/';
 const SuccessPage = () => {
   const { student, token } = useContext(AuthContext);
   const { submitTime, totalAnsweredCount, subjectsMeta } = useContext(ExamContext);
   const { examName } = useContext(BrandingContext);
+  const rec = useCameraRecording();
+  const isRecordingFinalizing = Boolean(rec?.isFinalizing);
   const navigate = useNavigate();
   usePreventBackNavigation();
   const [completion, setCompletion] = useState(null);
@@ -21,16 +24,20 @@ const SuccessPage = () => {
   useEffect(() => {
     if (!token) return undefined;
     let cancelled = false;
-    let redirect;
     setError(null);
     fetchMyResult(token).then((data) => {
       if (cancelled) return;
       if (!data.submitted) { navigate('/dashboard', { replace: true }); return; }
       setCompletion(data.completion || data.result || {});
-      redirect = setTimeout(() => { if (!cancelled) window.location.assign(REDIRECT_URL); }, 3000);
     }).catch((failure) => { if (!cancelled) setError(failure.message || 'Unable to confirm your submission.'); });
-    return () => { cancelled = true; clearTimeout(redirect); };
+    return () => { cancelled = true; };
   }, [token, navigate, retry]);
+
+  useEffect(() => {
+    if (!completion || isRecordingFinalizing) return undefined;
+    const redirect = setTimeout(() => { window.location.assign(REDIRECT_URL); }, 3000);
+    return () => clearTimeout(redirect);
+  }, [completion, isRecordingFinalizing]);
   if (!student) return <Navigate to="/" replace />;
   const submittedAt = completion?.submittedAt || submitTime;
   const time = submittedAt ? new Date(submittedAt).toLocaleTimeString('en-IN', {
@@ -53,7 +60,18 @@ const SuccessPage = () => {
             {total > 0 && <div className="row"><span>Questions Attempted</span><span>{attempted} / {total}</span></div>}
           </div>
           <p>Thank you for participating in the examination.</p>
-          <p className="faint">Redirecting to the official portal…</p>
+          {rec && rec.recordingState !== 'idle' && (
+            <p className="faint" role="status" style={{ marginTop: '6px' }}>
+              {rec.isFinalizing
+                ? `Finalizing camera recording upload (${rec.uploadedCount} segment${rec.uploadedCount === 1 ? '' : 's'} synced)… Your exam submission is already saved.`
+                : rec.recordingState === 'completed'
+                  ? `Camera recording synced (${rec.uploadedCount} verified segment${rec.uploadedCount === 1 ? '' : 's'}).`
+                  : `Camera recording status: ${rec.recordingState} (${rec.uploadedCount} verified segment${rec.uploadedCount === 1 ? '' : 's'}).`}
+            </p>
+          )}
+          <p className="faint">
+            {isRecordingFinalizing ? 'Finishing final recording upload before redirecting…' : 'Redirecting to the official portal…'}
+          </p>
         </> : <>
           <h2>Confirming Examination Submission</h2>
           <p role={error ? 'alert' : 'status'}>{error || 'Checking your attempt with the examination server…'}</p>

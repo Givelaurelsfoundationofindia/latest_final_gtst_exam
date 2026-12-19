@@ -12,6 +12,9 @@ import Footer from '../components/common/Footer';
 import ExamWaitingRoom from '../components/common/ExamWaitingRoom';
 import { usePreventBackNavigation } from '../hooks/usePreventBackNavigation';
 import { useExamRealtime } from '../hooks/useExamRealtime';
+import RecordingStatus from '../components/recording/RecordingStatus';
+import RecordingUploadStatus from '../components/recording/RecordingUploadStatus';
+import RecordingRecoveryHandler from '../components/recording/RecordingRecoveryHandler';
 
 // After the stable "no face" reading (~1.5 s, ~3 s in low light).
 const NO_FACE_GRACE_MS = 1000;
@@ -1016,6 +1019,13 @@ const ExamPage = () => {
             </div>
           )}
         </header>
+        {examSettings.cameraRequired && (
+          <div style={{ margin: '8px 0 4px' }}>
+            <RecordingStatus />
+            <RecordingUploadStatus />
+            <RecordingRecoveryHandler />
+          </div>
+        )}
         <div className="exam-body">
           {/* Status only — the sequence is forward-only, so the numbers
               are not buttons and cannot reopen a question. */}

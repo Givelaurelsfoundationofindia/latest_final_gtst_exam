@@ -22,6 +22,10 @@ const adminAuthRoutes = require("./routes/adminAuth.routes");
 const adminRoutes = require("./routes/admin.routes");
 const liveInvigilationRoutes = require("./routes/liveInvigilation.routes");
 const recordingRoutes = require("./modules/recording/recording.routes");
+const {
+    studentRecordingRouter,
+    adminCameraRecordingRouter
+} = require("./routes/invigilationRecording.routes");
 const gtstRoutes = require("./routes/gtst.routes");
 const { handleLiveKitWebhook } = require("./controllers/liveInvigilation.controller");
 const { defaultTracker } = require("./monitoring/healthMetrics");
@@ -149,6 +153,10 @@ app.use("/api/live-invigilation", liveInvigilationRoutes);
 
 // Admin-authenticated exam recording management & decrypted playback proxy.
 app.use("/api/admin/recordings", recordingRoutes);
+
+// Continuous camera-only exam recording (direct browser -> Supabase Storage signed uploads).
+app.use("/api/invigilation", studentRecordingRouter);
+app.use("/api/admin/camera-recordings", adminCameraRecordingRouter);
 
 // Central multi-account shard allocation, durability & recovery API.
 app.use("/api/gtst", gtstRoutes);

@@ -2,6 +2,7 @@ import React, { useContext, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { SystemCheckContext } from '../../context/SystemCheckContext';
 import { ExamContext } from '../../context/ExamContext';
+import { useCameraRecording } from '../../context/CameraRecordingContext';
 
 const CAMERA_ROUTES = new Set([
   '/system-check',
@@ -16,6 +17,7 @@ const LiveCameraPreview = () => {
   const { camera, setExamFlowActive } = useContext(SystemCheckContext);
   const { stop } = camera;
   const { examLoading } = useContext(ExamContext);
+  const rec = useCameraRecording();
   const location = useLocation();
   const examRoute = CAMERA_ROUTES.has(location.pathname);
 
@@ -24,8 +26,10 @@ const LiveCameraPreview = () => {
   }, [examRoute, setExamFlowActive]);
 
   useEffect(() => {
-    if (SUBMITTED_ROUTES.has(location.pathname)) stop();
-  }, [location.pathname, stop]);
+    if (SUBMITTED_ROUTES.has(location.pathname) && !rec?.isFinalizing) {
+      stop();
+    }
+  }, [location.pathname, stop, rec?.isFinalizing]);
 
   const needsPreview = ['/proctoring-rules', '/summary'].includes(location.pathname)
     || (location.pathname === '/exam' && examLoading);

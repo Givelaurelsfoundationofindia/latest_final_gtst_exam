@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,12 +6,14 @@ import {
   Download,
   Film,
   HardDrive,
-  Monitor,
   Play,
   RefreshCw,
-  RotateCcw,
   ShieldAlert,
-  Video
+  SkipBack,
+  SkipForward,
+  Users,
+  Video,
+  X,
 } from 'lucide-react';
 import { PageContainer } from '../components/ui/PageHeader';
 import { Card, CardBody, CardHeader } from '../components/ui/Card';
@@ -22,36 +24,31 @@ import { EmptyState, LoadingState } from '../components/ui/States';
 import { formatDate, formatFileSize } from '../lib/format';
 import { fetchInvigilationExams } from '../../services/liveInvigilation';
 import {
-  downloadRecordingSegment,
-  fetchRecordingDetail,
-  fetchRecordingHealth,
-  fetchRecordings,
-  fetchSegmentPlayableObjectUrl,
-  retryRecordingUploadJob,
-  type RecordingHealthSummary,
-  type RecordingSegmentItem,
-  type RecordingSessionItem,
-  type RecordingTrackItem,
-  type RecordingUploadJobItem
-} from '../../services/recordings';
-
-function formatDurationMs(ms: number): string {
-  const totalSec = Math.max(0, Math.round(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) return `${h}h ${m}m ${s}s`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
-}
+  fetchCameraRecordingDetail,
+  fetchCameraRecordings,
+  fetchCameraRecordingSummary,
+  fetchCameraSegmentSignedUrl,
+  type CameraRecordingEvent,
+  type CameraRecordingItem,
+  type CameraRecordingSegment,
+  type CameraRecordingSummary,
+} from '../../services/cameraRecordings';
 
 function statusTone(status: string): Tone {
-  const s = String(status || '').toUpperCase();
-  if (s === 'RECORDING' || s === 'ARCHIVED' || s === 'HEALTHY') return 'success';
-  if (s === 'STAGED' || s === 'UPLOADING' || s === 'VERIFYING' || s === 'COMPLETED') return 'brand';
-  if (s === 'RECONNECTING' || s === 'RETRY_WAIT' || s === 'PENDING') return 'warning';
-  if (s === 'FAILED' || s === 'REQUIRES_REVIEW' || s === 'DEGRADED') return 'danger';
+  const s = String(status || '').toLowerCase();
+  if (s === 'completed') return 'success';
+  if (s === 'recording' || s === 'uploading') return 'brand';
+  if (s === 'initializing' || s === 'incomplete' || s === 'recovery_pending' || s === 'interrupted') return 'warning';
+  if (s === 'failed') return 'danger';
   return 'neutral';
+}
+
+function formatTimeAgo(iso: string | null): string {
+  if (!iso) return 'Never';
+  const diffSec = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  return formatDate(iso);
 }
 
 export function RecordingsPage() {
@@ -59,64 +56,58 @@ export function RecordingsPage() {
   const [examId, setExamId] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
-  const [items, setItems] = useState<RecordingSessionItem[]>([]);
+  const [summary, setSummary] = useState<CameraRecordingSummary | null>(null);
+  const [items, setItems] = useState<CameraRecordingItem[]>([]);
   const [total, setTotal] = useState(0);
-  const [health, setHealth] = useState<RecordingHealthSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detail, setDetail] = useState<{
-    recording: RecordingSessionItem;
-    tracks: RecordingTrackItem[];
-    segments: RecordingSegmentItem[];
-    jobs: RecordingUploadJobItem[];
+    recording: CameraRecordingItem;
+    segments: CameraRecordingSegment[];
+    missingSegments: number[];
+    events: CameraRecordingEvent[];
   } | null>(null);
 
-  const [camPlayerUrl, setCamPlayerUrl] = useState<string | null>(null);
-  const [camSegPlaying, setCamSegPlaying] = useState<RecordingSegmentItem | null>(null);
-  const [scrPlayerUrl, setScrPlayerUrl] = useState<string | null>(null);
-  const [scrSegPlaying, setScrSegPlaying] = useState<RecordingSegmentItem | null>(null);
+  const [activeSegment, setActiveSegment] = useState<CameraRecordingSegment | null>(null);
+  const [playerSignedUrl, setPlayerSignedUrl] = useState<string | null>(null);
+  const [continuousPlay, setContinuousPlay] = useState(false);
+  const [gapNotice, setGapNotice] = useState('');
   const [playbackError, setPlaybackError] = useState('');
   const [busyAction, setBusyAction] = useState('');
 
-  const camUrlRef = useRef<string | null>(null);
-  const scrUrlRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (camUrlRef.current) URL.revokeObjectURL(camUrlRef.current);
-      if (scrUrlRef.current) URL.revokeObjectURL(scrUrlRef.current);
-    };
-  }, []);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
 
   const loadData = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
     try {
-      const [recRes, healthRes, examsRes] = await Promise.all([
-        fetchRecordings({ examId: examId || undefined, status: statusFilter || undefined, search: search || undefined, pageSize: 50 }),
-        fetchRecordingHealth(),
-        fetchInvigilationExams().catch(() => ({ exams: [] }))
+      const [sumRes, listRes, examsRes] = await Promise.all([
+        fetchCameraRecordingSummary(examId || undefined),
+        fetchCameraRecordings({
+          examId: examId || undefined,
+          status: statusFilter || undefined,
+          search: search || undefined,
+          pageSize: 100,
+        }),
+        fetchInvigilationExams().catch(() => ({ exams: [] })),
       ]);
-      setItems(recRes.items || []);
-      setTotal(recRes.total || 0);
-      setHealth(healthRes);
+      setSummary(sumRes);
+      setItems(listRes.items || []);
+      setTotal(listRes.total || 0);
       if (Array.isArray(examsRes?.exams)) setExams(examsRes.exams);
       setError('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load exam recordings');
+      setError(err instanceof Error ? err.message : 'Unable to load camera recordings');
     } finally {
       setLoading(false);
     }
-  }, [examId, search, statusFilter]);
+  }, [examId, statusFilter, search]);
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(async () => {
-      if (!active) return;
-      await loadData(true);
-    });
+    void loadData(true);
     const timer = setInterval(() => {
       if (active) void loadData(false);
     }, 15000);
@@ -126,432 +117,529 @@ export function RecordingsPage() {
     };
   }, [loadData]);
 
-  const openDetail = useCallback(async (recordingId: string) => {
-    setSelectedId(recordingId);
+  const openDetail = useCallback(async (recordingSessionId: string) => {
+    setSelectedSessionId(recordingSessionId);
     setDetailLoading(true);
     setPlaybackError('');
+    setGapNotice('');
+    setPlayerSignedUrl(null);
+    setActiveSegment(null);
+    setContinuousPlay(false);
     try {
-      const res = await fetchRecordingDetail(recordingId);
-      setDetail({
-        recording: res.recording,
-        tracks: res.tracks || [],
-        segments: res.segments || [],
-        jobs: res.jobs || []
-      });
+      const res = await fetchCameraRecordingDetail(recordingSessionId);
+      setDetail(res);
     } catch (err) {
-      setPlaybackError(err instanceof Error ? err.message : 'Unable to load recording segments');
+      setPlaybackError(err instanceof Error ? err.message : 'Unable to load recording session details');
     } finally {
       setDetailLoading(false);
     }
   }, []);
 
-  const playSegment = useCallback(async (seg: RecordingSegmentItem) => {
+  const verifiedSegments = useMemo(
+    () => (detail?.segments || []).filter((s) => s.upload_status === 'verified'),
+    [detail]
+  );
+
+  const playSegment = useCallback(async (seg: CameraRecordingSegment, enableContinuous = false) => {
+    if (!detail) return;
     setPlaybackError('');
+    setGapNotice('');
     setBusyAction(`play:${seg.id}`);
     try {
-      const objUrl = await fetchSegmentPlayableObjectUrl(seg.id);
-      if (seg.track_type === 'camera') {
-        if (camUrlRef.current) URL.revokeObjectURL(camUrlRef.current);
-        camUrlRef.current = objUrl;
-        setCamPlayerUrl(objUrl);
-        setCamSegPlaying(seg);
-      } else {
-        if (scrUrlRef.current) URL.revokeObjectURL(scrUrlRef.current);
-        scrUrlRef.current = objUrl;
-        setScrPlayerUrl(objUrl);
-        setScrSegPlaying(seg);
-      }
+      const res = await fetchCameraSegmentSignedUrl(detail.recording.recording_session_id, seg.id, false);
+      setActiveSegment(seg);
+      setPlayerSignedUrl(res.signedUrl);
+      setContinuousPlay(enableContinuous);
     } catch (err) {
-      setPlaybackError(err instanceof Error ? err.message : 'Unable to stream encrypted recording segment');
+      setPlaybackError(err instanceof Error ? err.message : 'Unable to generate short-lived playback URL');
     } finally {
       setBusyAction('');
     }
-  }, []);
+  }, [detail]);
 
-  const handleDownload = useCallback(async (seg: RecordingSegmentItem) => {
+  const downloadSegment = useCallback(async (seg: CameraRecordingSegment) => {
+    if (!detail) return;
     setPlaybackError('');
     setBusyAction(`dl:${seg.id}`);
     try {
-      await downloadRecordingSegment(seg.id, seg.track_type, seg.segment_sequence);
+      const res = await fetchCameraSegmentSignedUrl(detail.recording.recording_session_id, seg.id, true);
+      window.open(res.signedUrl, '_blank', 'noopener,noreferrer');
     } catch (err) {
-      setPlaybackError(err instanceof Error ? err.message : 'Unable to download segment');
+      setPlaybackError(err instanceof Error ? err.message : 'Unable to generate short-lived download URL');
     } finally {
       setBusyAction('');
     }
-  }, []);
+  }, [detail]);
 
-  const handleRetryJob = useCallback(async (jobId: string) => {
-    setBusyAction(`retry:${jobId}`);
-    try {
-      await retryRecordingUploadJob(jobId);
-      if (selectedId) await openDetail(selectedId);
-      await loadData(false);
-    } catch (err) {
-      setPlaybackError(err instanceof Error ? err.message : 'Retry request failed');
-    } finally {
-      setBusyAction('');
+  const handleVideoEnded = useCallback(() => {
+    if (!continuousPlay || !activeSegment || !verifiedSegments.length) return;
+    const idx = verifiedSegments.findIndex((s) => s.id === activeSegment.id);
+    if (idx < 0 || idx >= verifiedSegments.length - 1) {
+      setContinuousPlay(false);
+      return;
     }
-  }, [loadData, openDetail, selectedId]);
+    const nextSeg = verifiedSegments[idx + 1];
+    if (nextSeg.segment_number > activeSegment.segment_number + 1) {
+      const skipped: number[] = [];
+      for (let n = activeSegment.segment_number + 1; n < nextSeg.segment_number; n += 1) {
+        skipped.push(n);
+      }
+      setGapNotice(`Skipped missing segment(s): #${skipped.join(', #')}`);
+    } else {
+      setGapNotice('');
+    }
+    void playSegment(nextSeg, true);
+  }, [continuousPlay, activeSegment, verifiedSegments, playSegment]);
 
-  const totalPending = items.reduce((acc, i) => acc + (i.pending_segments || 0), 0);
-  const totalArchived = items.reduce((acc, i) => acc + (i.archived_segments || 0), 0);
-  const totalGapsOrErrors = items.reduce((acc, i) => acc + (i.gap_count || 0) + (i.failed_segments || 0), 0);
-  const jobBySegId = new Map((detail?.jobs || []).map((j) => [j.segment_id, j]));
-  const cameraSegments = (detail?.segments || []).filter((s) => s.track_type === 'camera');
-  const screenSegments = (detail?.segments || []).filter((s) => s.track_type === 'screen');
+  const stepSegment = useCallback((delta: -1 | 1) => {
+    if (!activeSegment || !verifiedSegments.length) return;
+    const idx = verifiedSegments.findIndex((s) => s.id === activeSegment.id);
+    const target = verifiedSegments[idx + delta];
+    if (target) void playSegment(target, continuousPlay);
+  }, [activeSegment, verifiedSegments, playSegment, continuousPlay]);
 
   return (
     <PageContainer>
       <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-bold text-ink-900 flex items-center gap-2">
-            <Film className="h-5 w-5 text-brand-600" />
-            Exam Recording Management
-          </h1>
-          <p className="text-xs text-ink-500 mt-0.5">
-            Independent server-side Cloudflare SFU camera &amp; screen capture with encrypted S3 staging and archival verification.
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={<RefreshCw className="h-3.5 w-3.5" />}
-          onClick={() => void loadData(true)}
-        >
-          Refresh
-        </Button>
-      </div>
+        {/* Storage Quota Alert Banner */}
+        {summary && summary.storageAlertLevel !== 'ok' && (
+          <div
+            className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${
+              summary.storageAlertLevel === 'critical'
+                ? 'border-danger-300 bg-danger-50 text-danger-800'
+                : 'border-warning-300 bg-warning-50 text-warning-800'
+            }`}
+          >
+            <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+            <div>
+              <p className="font-semibold">
+                {summary.storageAlertLevel === 'critical'
+                  ? 'Storage Quota Hard Threshold Reached'
+                  : 'Recording Storage Approaching Supabase Pro Quota'}
+              </p>
+              <p className="mt-0.5 text-xs">
+                Using {formatFileSize(summary.totalStorageBytes)} of {formatFileSize(summary.storageQuotaBytes)} ({summary.storagePercentUsed}%).
+                Retention policy: {summary.retentionDays} days. Recordings are never silently deleted.
+              </p>
+            </div>
+          </div>
+        )}
 
-      {health?.alerts?.length ? (
-        <div className="space-y-2">
-          {health.alerts.map((al) => (
-            <div
-              key={al.code}
-              className={`flex items-start gap-2.5 rounded-lg border px-4 py-2.5 text-xs ${
-                al.level === 'CRITICAL'
-                  ? 'border-danger-200 bg-danger-50 text-danger-800'
-                  : 'border-warning-200 bg-warning-50 text-warning-800'
-              }`}
-            >
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-              <div>
-                <span className="font-semibold">[{al.code}]</span> {al.message}
+        {/* Top KPI Metrics Grid */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <Card>
+            <CardBody className="p-4">
+              <div className="flex items-center justify-between text-xs text-ink-500">
+                <span>Registered Students</span>
+                <Users size={15} />
               </div>
-            </div>
-          ))}
+              <p className="mt-2 text-2xl font-bold text-ink-900">{summary?.totalRegisteredStudents ?? '—'}</p>
+              <p className="mt-1 text-[11px] text-ink-500">Active in exam: {summary?.activeExamStudents ?? 0}</p>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody className="p-4">
+              <div className="flex items-center justify-between text-xs text-ink-500">
+                <span>Active Recording</span>
+                <Video size={15} className="text-brand-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-brand-700">
+                {summary?.activeRecordingSessions ?? 0}
+                <span className="ml-1 text-xs font-normal text-ink-400">/ {summary?.maxConcurrentLimit ?? 150}</span>
+              </p>
+              <p className="mt-1 text-[11px] text-ink-500">Uploading: {summary?.uploadingRecordings ?? 0}</p>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody className="p-4">
+              <div className="flex items-center justify-between text-xs text-ink-500">
+                <span>Completed</span>
+                <CheckCircle2 size={15} className="text-success-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-success-700">{summary?.completedRecordings ?? 0}</p>
+              <p className="mt-1 text-[11px] text-ink-500">Incomplete: {summary?.incompleteRecordings ?? 0}</p>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody className="p-4">
+              <div className="flex items-center justify-between text-xs text-ink-500">
+                <span>Failed / Missing Segs</span>
+                <ShieldAlert size={15} className="text-danger-600" />
+              </div>
+              <p className="mt-2 text-2xl font-bold text-danger-700">{summary?.failedRecordings ?? 0}</p>
+              <p className="mt-1 text-[11px] text-ink-500">Missing segments: {summary?.totalMissingSegments ?? 0}</p>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardBody className="p-4">
+              <div className="flex items-center justify-between text-xs text-ink-500">
+                <span>Storage Used</span>
+                <HardDrive size={15} className="text-ink-500" />
+              </div>
+              <p className="mt-2 text-xl font-bold text-ink-900">
+                {formatFileSize(summary?.totalStorageBytes ?? 0)}
+              </p>
+              <div className="mt-1.5 h-1.5 w-full rounded-full bg-ink-100 overflow-hidden">
+                <div
+                  className={`h-full rounded-full ${
+                    summary?.storageAlertLevel === 'critical'
+                      ? 'bg-danger-600'
+                      : summary?.storageAlertLevel === 'warning'
+                        ? 'bg-warning-500'
+                        : 'bg-brand-600'
+                  }`}
+                  style={{ width: `${Math.min(100, summary?.storagePercentUsed ?? 0)}%` }}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-ink-500">
+                {summary?.storagePercentUsed ?? 0}% of {formatFileSize(summary?.storageQuotaBytes ?? 100 * 1024 * 1024 * 1024)}
+              </p>
+            </CardBody>
+          </Card>
         </div>
-      ) : null}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardBody className="pt-4">
-            <div className="text-xs text-ink-500">Tracked Recordings</div>
-            <div className="mt-1 text-2xl font-bold text-ink-900">{total}</div>
-            <div className="mt-1 text-[11px] text-ink-500">Archived segments: {totalArchived}</div>
-          </CardBody>
-        </Card>
-        <Card>
-          <CardBody className="pt-4">
-            <div className="text-xs text-ink-500">Pending Uploads / Queue</div>
-            <div className="mt-1 text-2xl font-bold text-ink-900">{totalPending}</div>
-            <div className="mt-1 text-[11px] text-ink-500">
-              Staged: {health?.queueDepth?.STAGED || 0} · Retry wait: {health?.queueDepth?.RETRY_WAIT || 0}
-            </div>
-          </CardBody>
-        </Card>
-        <Card>
-          <CardBody className="pt-4">
-            <div className="text-xs text-ink-500 flex items-center gap-1">
-              <HardDrive className="h-3.5 w-3.5" />
-              S3 Staging / PikPak Quota
-            </div>
-            <div className="mt-1 text-sm font-semibold text-ink-900">
-              {formatFileSize(health?.s3Staging?.measuredLocalStagingBytes || health?.s3Staging?.estimatedStagedBytes || 0)}
-            </div>
-            <div className="mt-1 text-[11px] text-ink-500">
-              Monthly quota used: {health?.pikpak?.quota?.percentUsed ?? 0}%
-            </div>
-          </CardBody>
-        </Card>
-        <Card>
-          <CardBody className="pt-4">
-            <div className="text-xs text-ink-500 flex items-center gap-1">
-              <ShieldAlert className="h-3.5 w-3.5" />
-              Gaps &amp; Storage Alerts
-            </div>
-            <div className="mt-1 text-2xl font-bold text-ink-900">{totalGapsOrErrors}</div>
-            <div className="mt-1 text-[11px] text-ink-500">
-              Needs review: {health?.queueDepth?.REQUIRES_REVIEW || 0}
-            </div>
-          </CardBody>
-        </Card>
-      </div>
-
-      <Card>
-        <CardBody className="pt-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Search student name, Reg ID, or exam…"
-            />
-            <Select
-              value={examId}
-              onChange={setExamId}
-              options={[
-                { value: '', label: 'All Examinations' },
-                ...exams.map((ex) => ({ value: ex.id, label: ex.exam_name }))
-              ]}
-            />
-            <Select
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={[
-                { value: '', label: 'All Recording Statuses' },
-                { value: 'RECORDING', label: 'RECORDING' },
-                { value: 'RECONNECTING', label: 'RECONNECTING' },
-                { value: 'COMPLETED', label: 'COMPLETED' },
-                { value: 'FAILED', label: 'FAILED' }
-              ]}
-            />
-          </div>
-        </CardBody>
-      </Card>
-
-      {error && (
-        <div className="rounded-lg border border-danger-200 bg-danger-50 px-4 py-3 text-xs text-danger-700">
-          {error}
-        </div>
-      )}
-
-      {loading ? (
-        <LoadingState label="Loading recording sessions…" />
-      ) : items.length === 0 ? (
-        <Card>
-          <CardBody className="py-10">
-            <EmptyState
-              icon={<Film className="h-7 w-7 text-ink-400" />}
-              title="No recorded exam sessions yet"
-              description="Once RECORDING_ENABLED is active and candidates join live invigilation, camera and screen segments will appear here."
-            />
-          </CardBody>
-        </Card>
-      ) : (
-        <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-ink-200 bg-ink-50/70 text-ink-600 font-semibold">
-                  <th className="py-2.5 px-4">Student &amp; Reg ID</th>
-                  <th className="py-2.5 px-3">Exam</th>
-                  <th className="py-2.5 px-3">Camera</th>
-                  <th className="py-2.5 px-3">Screen</th>
-                  <th className="py-2.5 px-3">Duration</th>
-                  <th className="py-2.5 px-3">Segments</th>
-                  <th className="py-2.5 px-3">Last Upload</th>
-                  <th className="py-2.5 px-3">Gaps / Errors</th>
-                  <th className="py-2.5 px-4 text-right">Playback</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ink-100">
-                {items.map((item) => (
-                  <tr
-                    key={item.id}
-                    className={`hover:bg-ink-50/60 ${selectedId === item.id ? 'bg-brand-50/40' : ''}`}
-                  >
-                    <td className="py-2.5 px-4">
-                      <div className="font-semibold text-ink-900">{item.studentName}</div>
-                      <div className="text-[11px] text-ink-500">{item.registrationId || item.candidate_id.slice(0, 8)}</div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="font-medium text-ink-800">{item.examName}</div>
-                      <div className="text-[11px] text-ink-500">Sess: {item.exam_session_id ? item.exam_session_id.slice(0, 8) : '—'}</div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <Badge tone={statusTone(item.camera_status)}>{item.camera_status}</Badge>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <Badge tone={statusTone(item.screen_status)}>{item.screen_status}</Badge>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap font-mono">
-                      {formatDurationMs(item.total_duration_ms)}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <span className="font-semibold text-ink-900">{item.total_segments}</span>{' '}
-                      <span className="text-ink-500">({item.archived_segments} arch · {item.pending_segments} pend)</span>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap text-ink-600">
-                      {item.lastSuccessfulUploadAt ? formatDate(item.lastSuccessfulUploadAt) : '—'}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      {item.gap_count > 0 || item.failed_segments > 0 || item.last_error ? (
-                        <Badge tone="warning">
-                          Gaps: {item.gap_count} · Err: {item.failed_segments}
-                        </Badge>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-success-700">
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Clean
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4 text-right">
-                      <Button
-                        size="sm"
-                        variant={selectedId === item.id ? 'primary' : 'secondary'}
-                        onClick={() => void openDetail(item.id)}
-                      >
-                        Inspect
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-
-      {selectedId && (
+        {/* Filters & Actions */}
         <Card>
           <CardHeader
-            title={`Recording Timeline & Authorized Playback — ${detail?.recording.registrationId || selectedId.slice(0, 8)}`}
-            subtitle={detail?.recording ? `Exam: ${detail.recording.examName} · Total size: ${formatFileSize(detail.recording.total_bytes)}` : 'Loading segments…'}
-            icon={<Play className="h-4 w-4 text-brand-600" />}
+            title="Continuous Camera Recordings (Private Supabase Storage)"
+            subtitle={`${total} session${total === 1 ? '' : 's'} · Camera-only (mic disabled) · Bucket: ${summary?.bucket || 'gtst-exam-recordings'}`}
             action={
-              <Button size="sm" variant="ghost" onClick={() => setSelectedId(null)}>
-                Close
+              <Button variant="secondary" size="sm" onClick={() => void loadData(true)}>
+                <RefreshCw size={14} className="mr-1.5" /> Refresh
               </Button>
             }
           />
           <CardBody className="space-y-4">
-            {playbackError && (
-              <div className="rounded-lg border border-danger-200 bg-danger-50 px-3 py-2 text-xs text-danger-700">
-                {playbackError}
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+              <div className="md:col-span-2">
+                <SearchInput
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search by Student ID, Registration ID, Name, or Exam..."
+                />
+              </div>
+              <Select
+                value={examId}
+                onChange={setExamId}
+                options={[
+                  { value: '', label: 'All Exams' },
+                  ...exams.map((ex) => ({ value: ex.id, label: ex.exam_name })),
+                ]}
+              />
+              <Select
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={[
+                  { value: '', label: 'All Statuses' },
+                  { value: 'recording', label: 'Recording' },
+                  { value: 'uploading', label: 'Uploading' },
+                  { value: 'interrupted', label: 'Interrupted' },
+                  { value: 'recovery_pending', label: 'Recovery Pending' },
+                  { value: 'completed', label: 'Completed' },
+                  { value: 'incomplete', label: 'Incomplete' },
+                  { value: 'failed', label: 'Failed' },
+                ]}
+              />
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-danger-200 bg-danger-50 p-3 text-sm text-danger-700">
+                {error}
               </div>
             )}
 
-            {detailLoading ? (
-              <LoadingState label="Loading recording timeline…" />
-            ) : detail ? (
-              <>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="rounded-xl border border-ink-200 bg-ink-950/95 p-3 text-white space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold flex items-center gap-1.5">
-                        <Video className="h-3.5 w-3.5 text-brand-400" />
-                        Camera (+ Mic) Playback
-                      </span>
-                      {camSegPlaying && (
-                        <span className="text-ink-300 font-mono">
-                          Seq #{camSegPlaying.segment_sequence} ({formatDurationMs(camSegPlaying.duration_ms)})
-                        </span>
-                      )}
-                    </div>
-                    {camPlayerUrl ? (
-                      <video key={camPlayerUrl} src={camPlayerUrl} controls className="w-full rounded-lg bg-black max-h-64" />
-                    ) : (
-                      <div className="h-48 rounded-lg bg-ink-900 flex items-center justify-center text-xs text-ink-400">
-                        Select a camera segment below to decrypt &amp; stream
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="rounded-xl border border-ink-200 bg-ink-950/95 p-3 text-white space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold flex items-center gap-1.5">
-                        <Monitor className="h-3.5 w-3.5 text-accent-400" />
-                        Screen-Sharing Playback
-                      </span>
-                      {scrSegPlaying && (
-                        <span className="text-ink-300 font-mono">
-                          Seq #{scrSegPlaying.segment_sequence} ({formatDurationMs(scrSegPlaying.duration_ms)})
-                        </span>
-                      )}
-                    </div>
-                    {scrPlayerUrl ? (
-                      <video key={scrPlayerUrl} src={scrPlayerUrl} controls className="w-full rounded-lg bg-black max-h-64" />
-                    ) : (
-                      <div className="h-48 rounded-lg bg-ink-900 flex items-center justify-center text-xs text-ink-400">
-                        Select a screen segment below to decrypt &amp; stream
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  {[
-                    { title: `Camera Segments (${cameraSegments.length})`, rows: cameraSegments },
-                    { title: `Screen Segments (${screenSegments.length})`, rows: screenSegments }
-                  ].map((group) => (
-                    <div key={group.title} className="rounded-lg border border-ink-200 overflow-hidden">
-                      <div className="bg-ink-50 px-3 py-2 text-xs font-semibold text-ink-700 border-b border-ink-200 flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5" />
-                        {group.title}
-                      </div>
-                      {group.rows.length === 0 ? (
-                        <div className="p-4 text-xs text-ink-500">No segments recorded for this track yet.</div>
-                      ) : (
-                        <div className="divide-y divide-ink-100 max-h-64 overflow-y-auto">
-                          {group.rows.map((seg) => {
-                            const job = jobBySegId.get(seg.id);
-                            return (
-                              <div key={seg.id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-mono font-semibold text-ink-900">
-                                      #{String(seg.segment_sequence).padStart(4, '0')}
-                                    </span>
-                                    <Badge tone={statusTone(seg.upload_status)}>{seg.upload_status}</Badge>
-                                    <span className="text-ink-500">{formatDurationMs(seg.duration_ms)} · {formatFileSize(seg.file_size_bytes)}</span>
-                                  </div>
-                                  <div className="text-[11px] text-ink-500 truncate mt-0.5">
-                                    {formatDate(seg.started_at)} · SHA256: {seg.sha256_checksum?.slice(0, 12) || '—'}
-                                    {seg.last_error ? ` · ${seg.last_error}` : ''}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    disabled={busyAction === `play:${seg.id}`}
-                                    icon={<Play className="h-3 w-3" />}
-                                    onClick={() => void playSegment(seg)}
-                                  >
-                                    Play
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    disabled={busyAction === `dl:${seg.id}`}
-                                    icon={<Download className="h-3 w-3" />}
-                                    onClick={() => void handleDownload(seg)}
-                                    title="Download decrypted WebM segment"
-                                  />
-                                  {job && ['RETRY_WAIT', 'FAILED', 'REQUIRES_REVIEW'].includes(seg.upload_status) && (
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      disabled={busyAction === `retry:${job.id}`}
-                                      icon={<RotateCcw className="h-3 w-3" />}
-                                      onClick={() => void handleRetryJob(job.id)}
-                                      title="Retry archive upload"
-                                    />
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </>
-            ) : null}
+            {loading ? (
+              <LoadingState label="Loading camera recording sessions..." />
+            ) : items.length === 0 ? (
+              <EmptyState
+                icon={<Film size={22} />}
+                title="No camera recording sessions found"
+                description="Recording sessions appear automatically once students begin an examination with continuous camera-only recording."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-ink-200 text-xs uppercase text-ink-500">
+                    <tr>
+                      <th className="py-2.5 pr-4">Student</th>
+                      <th className="py-2.5 pr-4">Exam</th>
+                      <th className="py-2.5 pr-4">Status</th>
+                      <th className="py-2.5 pr-4">Segments</th>
+                      <th className="py-2.5 pr-4">Missing</th>
+                      <th className="py-2.5 pr-4">Storage</th>
+                      <th className="py-2.5 pr-4">Last Heartbeat</th>
+                      <th className="py-2.5 text-right">Review</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-ink-100">
+                    {items.map((item) => {
+                      const missingCount = item.missing_segments?.length || 0;
+                      const isSelected = selectedSessionId === item.recording_session_id;
+                      return (
+                        <tr
+                          key={item.recording_session_id}
+                          className={isSelected ? 'bg-brand-50/50' : 'hover:bg-ink-50'}
+                        >
+                          <td className="py-3 pr-4">
+                            <p className="font-semibold text-ink-900">{item.studentName}</p>
+                            <p className="font-mono text-xs text-ink-500">
+                              {item.registrationId}{item.studentClass ? ` · Class ${item.studentClass}` : ''}
+                            </p>
+                          </td>
+                          <td className="py-3 pr-4">
+                            <p className="font-medium text-ink-800">{item.examName}</p>
+                            <p className="text-xs text-ink-500">Started {formatDate(item.recording_started_at)}</p>
+                          </td>
+                          <td className="py-3 pr-4">
+                            <Badge tone={statusTone(item.status)}>{item.status.toUpperCase()}</Badge>
+                          </td>
+                          <td className="py-3 pr-4 font-mono text-xs">
+                            {item.uploaded_segments} / {item.expected_segments || item.uploaded_segments}
+                          </td>
+                          <td className="py-3 pr-4">
+                            {missingCount > 0 ? (
+                              <Badge tone="danger">{missingCount} missing</Badge>
+                            ) : (
+                              <Badge tone="success">0</Badge>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 font-mono text-xs text-ink-700">
+                            {formatFileSize(item.total_bytes)}
+                          </td>
+                          <td className="py-3 pr-4 text-xs text-ink-600">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock size={12} /> {formatTimeAgo(item.last_heartbeat_at)}
+                            </span>
+                          </td>
+                          <td className="py-3 text-right">
+                            <Button
+                              size="sm"
+                              variant={isSelected ? 'primary' : 'secondary'}
+                              onClick={() => void openDetail(item.recording_session_id)}
+                            >
+                              <Play size={13} className="mr-1" /> Review
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </CardBody>
         </Card>
-      )}
+
+        {/* Detailed Student Recording Review & Continuous Sequential Player */}
+        {selectedSessionId && (
+          <Card>
+            <CardHeader
+              title={
+                detail
+                  ? `Recording Review — ${detail.recording.studentName} (${detail.recording.registrationId})`
+                  : 'Loading Recording Session...'
+              }
+              subtitle={
+                detail
+                  ? `${detail.recording.examName} · Session ${detail.recording.recording_session_id} · All access audit-logged`
+                  : ''
+              }
+              action={
+                <div className="flex items-center gap-2">
+                  {detail && verifiedSegments.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => void playSegment(verifiedSegments[0], true)}
+                    >
+                      <Play size={13} className="mr-1" /> Play All Continuously ({verifiedSegments.length})
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => {
+                      setSelectedSessionId(null);
+                      setDetail(null);
+                      setPlayerSignedUrl(null);
+                      setActiveSegment(null);
+                    }}
+                  >
+                    <X size={14} /> Close
+                  </Button>
+                </div>
+              }
+            />
+            <CardBody className="space-y-5">
+              {detailLoading ? (
+                <LoadingState label="Loading segments and audit timeline..." />
+              ) : !detail ? (
+                <p className="text-sm text-danger-600">{playbackError || 'Recording details unavailable.'}</p>
+              ) : (
+                <>
+                  {/* Metadata & Missing Segments Banner */}
+                  <div className="grid grid-cols-2 gap-3 rounded-lg border border-ink-200 bg-ink-50/70 p-3 text-xs sm:grid-cols-4">
+                    <div>
+                      <span className="text-ink-500">Status</span>
+                      <div className="mt-1">
+                        <Badge tone={statusTone(detail.recording.status)}>{detail.recording.status.toUpperCase()}</Badge>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-ink-500">Verified / Expected</span>
+                      <p className="mt-1 font-mono font-semibold text-ink-900">
+                        {detail.recording.uploaded_segments} / {detail.recording.expected_segments}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-ink-500">Codec / Audio</span>
+                      <p className="mt-1 font-mono text-ink-900">{detail.recording.mime_type || 'video/webm'} · Mic Off</p>
+                    </div>
+                    <div>
+                      <span className="text-ink-500">Retention Until</span>
+                      <p className="mt-1 text-ink-900">
+                        {detail.recording.retention_expires_at ? formatDate(detail.recording.retention_expires_at) : 'Configured policy'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {detail.missingSegments.length > 0 && (
+                    <div className="rounded-lg border border-danger-200 bg-danger-50 p-3 text-xs text-danger-800">
+                      <strong>Missing Segments Detected:</strong> #{detail.missingSegments.join(', #')}
+                    </div>
+                  )}
+
+                  {playbackError && (
+                    <div className="rounded-lg border border-danger-200 bg-danger-50 p-3 text-xs text-danger-700">
+                      {playbackError}
+                    </div>
+                  )}
+
+                  {/* Video Player (Signed Short-Lived Private URLs) */}
+                  {playerSignedUrl && activeSegment && (
+                    <div className="rounded-xl border border-ink-200 bg-slate-950 p-4 text-white">
+                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <span className="font-semibold">
+                            Segment #{String(activeSegment.segment_number).padStart(4, '0')}
+                          </span>
+                          <span className="ml-2 text-slate-400">
+                            {formatFileSize(activeSegment.file_size_bytes)} · {activeSegment.mime_type}
+                          </span>
+                          {continuousPlay && (
+                            <span className="ml-2 rounded bg-emerald-600/30 px-2 py-0.5 text-emerald-300">
+                              Continuous Playback Active
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button size="sm" variant="secondary" onClick={() => stepSegment(-1)}>
+                            <SkipBack size={13} /> Prev
+                          </Button>
+                          <Button size="sm" variant="secondary" onClick={() => stepSegment(1)}>
+                            Next <SkipForward size={13} />
+                          </Button>
+                        </div>
+                      </div>
+
+                      {gapNotice && (
+                        <div className="mb-2 rounded bg-amber-500/20 px-3 py-1.5 text-xs text-amber-200">
+                          ⚠ {gapNotice}
+                        </div>
+                      )}
+
+                      <video
+                        ref={videoElRef}
+                        key={activeSegment.id}
+                        src={playerSignedUrl}
+                        controls
+                        autoPlay
+                        playsInline
+                        muted
+                        onEnded={handleVideoEnded}
+                        className="max-h-[420px] w-full rounded-lg bg-black"
+                      />
+                    </div>
+                  )}
+
+                  {/* Segment List */}
+                  <div>
+                    <h4 className="mb-2 text-sm font-semibold text-ink-900">
+                      Independently Playable 60s Segments ({detail.segments.length})
+                    </h4>
+                    {detail.segments.length === 0 ? (
+                      <p className="text-xs text-ink-500">No segments have been uploaded yet.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                        {detail.segments.map((seg) => (
+                          <div
+                            key={seg.id}
+                            className={`flex items-center justify-between rounded-lg border p-3 text-xs ${
+                              activeSegment?.id === seg.id
+                                ? 'border-brand-500 bg-brand-50/50'
+                                : 'border-ink-200 bg-white'
+                            }`}
+                          >
+                            <div>
+                              <p className="font-mono font-semibold text-ink-900">
+                                segment_{String(seg.segment_number).padStart(4, '0')}
+                              </p>
+                              <p className="text-ink-500">
+                                {formatFileSize(seg.file_size_bytes)} · {seg.upload_status}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={seg.upload_status !== 'verified' || busyAction === `play:${seg.id}`}
+                                onClick={() => void playSegment(seg, false)}
+                              >
+                                <Play size={12} />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                disabled={seg.upload_status !== 'verified' || busyAction === `dl:${seg.id}`}
+                                onClick={() => void downloadSegment(seg)}
+                                title="Generate short-lived authorized download URL"
+                              >
+                                <Download size={12} />
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Audit Event Timeline */}
+                  <div>
+                    <h4 className="mb-2 text-sm font-semibold text-ink-900">
+                      Server-Timestamped Recording Events ({detail.events.length})
+                    </h4>
+                    {detail.events.length === 0 ? (
+                      <p className="text-xs text-ink-500">No events recorded yet.</p>
+                    ) : (
+                      <div className="max-h-60 overflow-y-auto rounded-lg border border-ink-200 divide-y divide-ink-100 text-xs">
+                        {detail.events.map((ev) => (
+                          <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                            <span className="font-mono font-semibold text-ink-800">{ev.event_type}</span>
+                            <span className="text-ink-500">{formatDate(ev.event_timestamp)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </CardBody>
+          </Card>
+        )}
       </div>
     </PageContainer>
   );
