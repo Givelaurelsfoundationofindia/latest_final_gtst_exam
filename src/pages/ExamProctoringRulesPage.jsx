@@ -32,7 +32,7 @@ const formatVideoTime = (seconds) => {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 };
 
-const YOUTUBE_VIDEO_ID = "Hc2Mt9bHDfg";
+const YOUTUBE_VIDEO_ID = "isxDrTsjw08";
 const SEEK_AHEAD_TOLERANCE_SECONDS = 0.75;
 const END_COMPLETION_TOLERANCE_SECONDS = 1.25;
 let youtubeApiPromise = null;
