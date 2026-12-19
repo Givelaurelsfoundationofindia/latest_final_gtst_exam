@@ -173,7 +173,7 @@ function enqueueSessionBrowserMutation(sessionId, workFn) {
     const key = String(sessionId || "default");
     const prev = sessionBrowserUpdateQueue.get(key) || Promise.resolve();
     const next = prev.catch(() => {}).then(workFn);
-    const tracked = next.finally(() => {
+    const tracked = next.catch(() => {}).finally(() => {
         if (sessionBrowserUpdateQueue.get(key) === tracked) {
             sessionBrowserUpdateQueue.delete(key);
         }
@@ -3174,6 +3174,9 @@ const publishStudentSfuTracks = async (req, res) => {
                         }
                     };
                 } else {
+                    if (!nextSfu.studentSessionId && sessionId) {
+                        nextSfu.studentSessionId = sessionId;
+                    }
                     nextSfu.tracks = { ...(nextSfu.tracks || {}) };
                     for (const t of preparedTracks) {
                         nextSfu.tracks[t.kind] = {

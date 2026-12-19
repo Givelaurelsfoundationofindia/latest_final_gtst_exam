@@ -60,10 +60,24 @@ function resolveRdsSslConfig(env = process.env) {
     return { rejectUnauthorized: false };
 }
 
+function isSupabaseSessionPoolerUrl(databaseUrl) {
+    if (!databaseUrl) return false;
+    try {
+        const parsed = new URL(databaseUrl);
+        const host = parsed.hostname.toLowerCase();
+        const port = parsed.port || "5432";
+        return host.endsWith(".pooler.supabase.com") && port === "5432";
+    } catch {
+        return false;
+    }
+}
+
 function buildPoolConfig(env = process.env) {
     const types = createPostgrestCompatibleTypes();
     const ssl = resolveRdsSslConfig(env);
-    const max = Number(env.RDS_POOL_MAX || 20);
+    const databaseUrl = env.EXAM_DATABASE_URL || env.DATABASE_URL;
+    const defaultMax = isSupabaseSessionPoolerUrl(databaseUrl) ? 8 : 20;
+    const max = Number(env.RDS_POOL_MAX || defaultMax);
     const idleTimeoutMillis = Number(env.RDS_IDLE_TIMEOUT_MS || 30000);
     const connectionTimeoutMillis = Number(env.RDS_CONNECT_TIMEOUT_MS || 10000);
     const queryTimeout = Number(env.RDS_QUERY_TIMEOUT_MS || 15000);
@@ -71,7 +85,7 @@ function buildPoolConfig(env = process.env) {
 
     const base = {
         ssl,
-        max: Number.isFinite(max) && max > 0 ? max : 20,
+        max: Number.isFinite(max) && max > 0 ? max : defaultMax,
         idleTimeoutMillis,
         connectionTimeoutMillis,
         query_timeout: queryTimeout,
@@ -79,7 +93,6 @@ function buildPoolConfig(env = process.env) {
         types
     };
 
-    const databaseUrl = env.EXAM_DATABASE_URL || env.DATABASE_URL;
     if (databaseUrl) {
         return { ...base, connectionString: databaseUrl };
     }

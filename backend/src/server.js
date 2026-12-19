@@ -346,7 +346,7 @@ if (require.main === module) {
     let recordingRuntime = null;
     if (process.env.NODE_ENV !== "test") {
         stopExpiryWorker = require("./utils/attemptExpiry").startAttemptExpiryWorker();
-        if (process.env.ENABLE_DB_FAILOVER === "true" || IS_PRODUCTION) {
+        if (process.env.ENABLE_DB_FAILOVER === "true" || (IS_PRODUCTION && examSupabase.__isRdsDriver)) {
             try {
                 const { getFailoverManager } = require("./database/DatabaseFailoverManager");
                 failoverMgr = getFailoverManager();
