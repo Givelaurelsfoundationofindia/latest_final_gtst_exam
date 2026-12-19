@@ -200,7 +200,7 @@ const LiveGridSection = React.memo(function LiveGridSection({
           No students match the current monitoring filters.
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
           {visibleIds.map((id) => (
             <StudentMonitoringCard
               key={id}
@@ -216,26 +216,8 @@ const LiveGridSection = React.memo(function LiveGridSection({
 
       <div className="flex items-center justify-between bg-white border border-slate-200 rounded-xl px-4 py-3 text-xs">
         <span className="text-slate-600">
-          Page <strong>{page}</strong> of <strong>{totalPages}</strong> ({totalStudents} candidates)
+          Showing <strong>{visibleIds.length}</strong> of <strong>{totalStudents}</strong> candidates
         </span>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={page <= 1}
-            onClick={onPrevPage}
-            className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 flex items-center gap-1"
-          >
-            <ChevronLeft className="w-3.5 h-3.5" /> Prev
-          </button>
-          <button
-            type="button"
-            disabled={page >= totalPages}
-            onClick={onNextPage}
-            className="px-3 py-1.5 rounded-lg border border-slate-200 disabled:opacity-40 flex items-center gap-1"
-          >
-            Next <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
       </div>
 
       <SfuDiagnosticsPanel />
@@ -686,7 +668,7 @@ function LiveInvigilationPageInner({ onSync }: { onSync?: (status: 'connected' |
   const [students, setStudents] = useState<RosterStudent[]>([]);
   const [totalStudents, setTotalStudents] = useState(0);
   const [page, setPage] = useState(1);
-  const [limit] = useState(12);
+  const [limit] = useState(1000);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
 
